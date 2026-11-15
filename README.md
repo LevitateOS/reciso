@@ -45,27 +45,29 @@ Branding:
 Other:
 --overlay-image <FILE>   Live overlay payload image (EROFS)
 --extra-file <SRC:DEST>  Add extra file to ISO
---checksum               Generate SHA256 checksum
+--no-checksum            Skip the SHA-512 checksum (made by default)
+--live-payload-layout    Where live payloads go; only `iso-files` (files under `live/`)
+--systemd-boot <PATH>    systemd-boot UEFI binary (default: the build host's)
+-q, --quiet              Only print errors
 ```
 
 ## Library Usage
 
 ```rust
-use reciso::{IsoConfig, UkiSource, create_iso};
+use reciso::{create_iso, IsoConfig, UkiSpec};
 
-let config = IsoConfig::new("vmlinuz", "initramfs.img", "rootfs.erofs", "MYISO", "output.iso")
-    .with_os_release("MyOS", "myos", "1.0")
-    .with_uki("Normal", "", "myos.efi")
-    .with_uki("Emergency", "emergency", "myos-emergency.efi");
-create_iso(&config)?;
+let mut config = IsoConfig::new("vmlinuz", "initramfs.img", "rootfs.erofs", "MYISO", "output.iso");
+config.ukis.push(UkiSpec { /* name, extra_cmdline, filename */ });
+// config.os_release, overlay_image, extra_files, generate_checksum, systemd_boot
+create_iso(&config, &|line| eprintln!("{line}"))?;
 ```
 
 ## What It Does
 
 1. Creates EFI boot image with systemd-boot
-2. Builds UKIs (or uses prebuilt ones)
+2. Builds the UKIs (with recuki)
 3. Assembles ISO with xorriso
-4. Optionally generates SHA256 checksum
+4. Writes a SHA-512 checksum (`<iso>.sha512`) beside the ISO unless `--no-checksum`
 
 ## What It Does NOT Do
 
