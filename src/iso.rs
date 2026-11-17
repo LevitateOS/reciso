@@ -9,7 +9,8 @@ const ISO_CHECKSUM_SUFFIX: &str = ".sha512";
 const SHA512_SEPARATOR: &str = "  ";
 /// MBR partition offset for the hybrid ISO.
 const XORRISO_PARTITION_OFFSET: u32 = 16;
-const XORRISO_FS_FLAGS: &[&str] = &["-full-iso9660-filenames", "-joliet", "-rational-rock"];
+/// `-iso-level 3` lets a single file of 4 GiB or more be written (as several extents).
+const XORRISO_FS_FLAGS: &[&str] = &["-iso-level", "3", "-full-iso9660-filenames", "-joliet", "-rational-rock"];
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
