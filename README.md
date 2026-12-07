@@ -48,6 +48,8 @@ Other:
 --no-checksum            Skip the SHA-512 checksum (made by default)
 --live-payload-layout    Where live payloads go; only `iso-files` (files under `live/`)
 --systemd-boot <PATH>    systemd-boot UEFI binary (default: the build host's)
+--uki-stub <PATH>        EFI stub the UKIs are built on (default: the build host's
+                         linuxx64.efi.stub); pass the one from the rootfs systemd-boot comes from
 -q, --quiet              Only print errors
 ```
 
@@ -58,14 +60,14 @@ use reciso::{create_iso, IsoConfig, UkiSpec};
 
 let mut config = IsoConfig::new("vmlinuz", "initramfs.img", "rootfs.erofs", "MYISO", "output.iso");
 config.ukis.push(UkiSpec { /* name, extra_cmdline, filename */ });
-// config.os_release, overlay_image, extra_files, generate_checksum, systemd_boot
+// config.os_release, overlay_image, extra_files, generate_checksum, systemd_boot, uki_stub
 create_iso(&config, &|line| eprintln!("{line}"))?;
 ```
 
 ## What It Does
 
 1. Creates EFI boot image with systemd-boot
-2. Builds the UKIs (with recuki)
+2. Builds the UKIs (with recuki), each on the stub given as `--uki-stub`; it refuses when that file is missing
 3. Assembles ISO with xorriso
 4. Writes a SHA-512 checksum (`<iso>.sha512`) beside the ISO unless `--no-checksum`
 
@@ -78,7 +80,7 @@ create_iso(&config, &|line| eprintln!("{line}"))?;
 
 ## Requirements
 
-- systemd-boot: `sudo dnf install systemd-boot`
+- systemd-boot and its EFI stub, unless both are passed from a rootfs: `sudo dnf install systemd-boot`
 - xorriso: `sudo dnf install xorriso`
 - mtools: `sudo dnf install mtools`
 - ukify (for building UKIs): `sudo dnf install systemd-ukify`

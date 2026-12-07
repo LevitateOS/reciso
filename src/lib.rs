@@ -41,6 +41,10 @@ const ENTRIES_SUBDIR: &str = "entries";
 /// pass its own rootfs's copy.
 pub const DEFAULT_SYSTEMD_BOOT_EFI: &str = "/usr/lib/systemd/boot/efi/systemd-bootx64.efi";
 
+/// Default EFI stub the UKIs are built on (the build host's); a variant
+/// should pass its own rootfs's copy, the rootfs `systemd_boot` comes from.
+pub const DEFAULT_UKI_STUB: &str = "/usr/lib/systemd/boot/efi/linuxx64.efi.stub";
+
 #[derive(Debug, Clone)]
 pub struct IsoConfig {
     /// Path to kernel image (vmlinuz).
@@ -65,6 +69,8 @@ pub struct IsoConfig {
     pub generate_checksum: bool,
     /// systemd-boot UEFI binary to boot the ISO with.
     pub systemd_boot: PathBuf,
+    /// The systemd EFI stub every UKI is built on (`linuxx64.efi.stub`).
+    pub uki_stub: PathBuf,
 }
 
 /// Where the live payloads go on the medium. The live init finds them as files
@@ -114,6 +120,7 @@ impl IsoConfig {
             extra_files: Vec::new(),
             generate_checksum: true,
             systemd_boot: PathBuf::from(DEFAULT_SYSTEMD_BOOT_EFI),
+            uki_stub: PathBuf::from(DEFAULT_UKI_STUB),
         }
     }
 }
@@ -128,7 +135,7 @@ impl IsoConfig {
 ///
 /// Returns an error if:
 /// - Required input files don't exist
-/// - The systemd-boot binary is missing
+/// - The systemd-boot binary or the UKI stub is missing
 /// - Building a UKI or running xorriso fails
 pub fn create_iso(config: &IsoConfig, progress: &dyn Fn(&str)) -> Result<PathBuf> {
     validate_inputs(config)?;
@@ -221,6 +228,14 @@ fn validate_inputs(config: &IsoConfig) -> Result<()> {
             config.systemd_boot.display()
         );
     }
+    if !config.uki_stub.is_file() {
+        bail!(
+            "the EFI stub for the UKIs is not at {}. It comes from the same rootfs as systemd-boot \
+(systemd-boot-unsigned on LevitateOS, systemd-efistub on AcornOS); add that package and rebuild the rootfs, \
+or pass the stub's path with --uki-stub",
+            config.uki_stub.display()
+        );
+    }
 
     Ok(())
 }
@@ -267,8 +282,13 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
         };
 
         let output = uki_dir.join(&uki.filename);
-        let mut uki_config =
-            recuki::UkiConfig::new(&config.kernel, &config.initrd, &cmdline, &output);
+        let mut uki_config = recuki::UkiConfig::new(
+            &config.kernel,
+            &config.initrd,
+            &cmdline,
+            &output,
+            &config.uki_stub,
+        );
         uki_config.os_release = config.os_release.clone();
 
         progress(&format!("  Building UKI: {}", uki.filename));

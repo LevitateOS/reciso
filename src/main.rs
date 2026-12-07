@@ -85,6 +85,11 @@ struct Args {
     #[arg(long = "systemd-boot", default_value = reciso::DEFAULT_SYSTEMD_BOOT_EFI)]
     systemd_boot: PathBuf,
 
+    /// systemd EFI stub the UKIs are built on (default: the build host's); pass the
+    /// one from the rootfs systemd-boot comes from
+    #[arg(long = "uki-stub", default_value = reciso::DEFAULT_UKI_STUB)]
+    uki_stub: PathBuf,
+
     /// Quiet mode - only print errors
     #[arg(short = 'q', long = "quiet")]
     quiet: bool,
@@ -149,6 +154,7 @@ fn main() -> Result<()> {
 
     let LivePayloadLayout::IsoFiles = args.live_payload_layout;
     config.systemd_boot = args.systemd_boot.clone();
+    config.uki_stub = args.uki_stub.clone();
 
     if !args.quiet {
         println!("Creating ISO: {}", args.output.display());
