@@ -388,5 +388,16 @@ fn write_loader_entries(loader_dir: &Path, entries: &[UkiMenuEntry]) -> Result<(
         fs::write(&entry_path, content)
             .with_context(|| format!("writing loader entry '{}'", entry_path.display()))?;
     }
+    // The default entry gets a safe-graphics companion for a display that
+    // stays black otherwise: the same UKI with `nomodeset`.
+    if let Some(first) = entries.first() {
+        let safe_path = entries_dir.join(format!("{}-safe.conf", entry_stem(&first.filename)));
+        let content = format!(
+            "title {} (Safe graphics)\nlinux /{UKI_EFI_DIR}/{}\noptions nomodeset\n",
+            first.title, first.filename
+        );
+        fs::write(&safe_path, content)
+            .with_context(|| format!("writing loader entry '{}'", safe_path.display()))?;
+    }
     Ok(())
 }
