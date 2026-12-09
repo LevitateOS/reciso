@@ -22,6 +22,7 @@ use iso::{create_fat16_image, mcopy, mmd, run_xorriso, setup_iso_structure};
 use recinit::live::{INITRAMFS_LIVE_ISO_PATH, KERNEL_ISO_PATH, LIVE_OVERLAYFS_ISO_PATH, ROOTFS_ISO_PATH};
 
 use recuki::OsRelease;
+use recuki::SecureBootSign;
 
 /// The UEFI boot directory, on the ISO and in its EFI boot image.
 pub const ISO_EFI_DIR: &str = "EFI/BOOT";
@@ -71,6 +72,8 @@ pub struct IsoConfig {
     pub systemd_boot: PathBuf,
     /// The systemd EFI stub every UKI is built on (`linuxx64.efi.stub`).
     pub uki_stub: PathBuf,
+    /// Sign every UKI while building it (`None` builds them unsigned, as before).
+    pub secure_boot: Option<SecureBootSign>,
 }
 
 /// Where the live payloads go on the medium. The live init finds them as files
@@ -121,6 +124,7 @@ impl IsoConfig {
             generate_checksum: true,
             systemd_boot: PathBuf::from(DEFAULT_SYSTEMD_BOOT_EFI),
             uki_stub: PathBuf::from(DEFAULT_UKI_STUB),
+            secure_boot: None,
         }
     }
 }
@@ -290,6 +294,7 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
             &config.uki_stub,
         );
         uki_config.os_release = config.os_release.clone();
+        uki_config.secure_boot = config.secure_boot.clone();
 
         progress(&format!("  Building UKI: {}", uki.filename));
         recuki::build_uki(&uki_config)?;

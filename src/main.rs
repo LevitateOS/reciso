@@ -7,7 +7,7 @@ use clap::Parser;
 use std::path::PathBuf;
 
 use reciso::{create_iso, IsoConfig, LivePayloadLayout, UkiSpec};
-use recuki::OsReleaseArgs;
+use recuki::{OsReleaseArgs, SecureBootArgs};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -72,6 +72,9 @@ struct Args {
 
     #[command(flatten)]
     os: OsReleaseArgs,
+
+    #[command(flatten)]
+    secure_boot: SecureBootArgs,
 
     /// Skip checksum generation
     #[arg(long = "no-checksum")]
@@ -147,6 +150,7 @@ fn main() -> Result<()> {
     }
 
     config.os_release = args.os.os_release();
+    config.secure_boot = args.secure_boot.sign()?;
 
     if args.no_checksum {
         config.generate_checksum = false;
