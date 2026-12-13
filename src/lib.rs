@@ -277,7 +277,16 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
     let base_cmdline = format!("root=LABEL={}", config.label);
 
     // Every UKI reads the same kernel and initrd through ukify; build them
-    // at once instead of one after another.
+    // at once instead of one after another. Duplicate output names would
+    // race here (sequential builds last-won deterministically), so refuse.
+    {
+        let mut seen = std::collections::HashSet::new();
+        for uki in &config.ukis {
+            if !seen.insert(uki.filename.as_str()) {
+                bail!("duplicate UKI filename {} in the ISO configuration", uki.filename);
+            }
+        }
+    }
     for uki in &config.ukis {
         progress(&format!("  Building UKI: {}", uki.filename));
     }
