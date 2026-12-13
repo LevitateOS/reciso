@@ -279,10 +279,11 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
     // Every UKI reads the same kernel and initrd through ukify; build them
     // at once instead of one after another. Duplicate output names would
     // race here (sequential builds last-won deterministically), so refuse.
+    // The ESP is FAT: names that differ only in case are the same file.
     {
         let mut seen = std::collections::HashSet::new();
         for uki in &config.ukis {
-            if !seen.insert(uki.filename.as_str()) {
+            if !seen.insert(uki.filename.to_lowercase()) {
                 bail!("duplicate UKI filename {} in the ISO configuration", uki.filename);
             }
         }
