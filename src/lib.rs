@@ -276,34 +276,44 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
     // switches) comes from the caller.
     let base_cmdline = format!("root=LABEL={}", config.label);
 
-    let mut uki_entries: Vec<UkiMenuEntry> = Vec::new();
-
+    // Every UKI reads the same kernel and initrd through ukify; build them
+    // at once instead of one after another.
     for uki in &config.ukis {
-        let cmdline = if uki.extra_cmdline.is_empty() {
-            base_cmdline.clone()
-        } else {
-            format!("{} {}", base_cmdline, uki.extra_cmdline)
-        };
-
-        let output = uki_dir.join(&uki.filename);
-        let mut uki_config = recuki::UkiConfig::new(
-            &config.kernel,
-            &config.initrd,
-            &cmdline,
-            &output,
-            &config.uki_stub,
-        );
-        uki_config.os_release = config.os_release.clone();
-        uki_config.secure_boot = config.secure_boot.clone();
-
         progress(&format!("  Building UKI: {}", uki.filename));
-        recuki::build_uki(&uki_config)?;
-        uki_entries.push(UkiMenuEntry {
-            title: uki.name.clone(),
-            filename: uki.filename.clone(),
-            path: output,
-        });
     }
+    let uki_entries: Vec<UkiMenuEntry> = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for uki in &config.ukis {
+            let cmdline = if uki.extra_cmdline.is_empty() {
+                base_cmdline.clone()
+            } else {
+                format!("{} {}", base_cmdline, uki.extra_cmdline)
+            };
+            let output = uki_dir.join(&uki.filename);
+            let name = uki.name.clone();
+            let filename = uki.filename.clone();
+            handles.push(scope.spawn(move || {
+                let mut uki_config =
+                    recuki::UkiConfig::new(&config.kernel, &config.initrd, &cmdline, &output, &config.uki_stub);
+                uki_config.os_release = config.os_release.clone();
+                uki_config.secure_boot = config.secure_boot.clone();
+                recuki::build_uki(&uki_config)?;
+                Ok(UkiMenuEntry {
+                    title: name,
+                    filename,
+                    path: output,
+                })
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle.join().unwrap_or_else(|_| {
+                    Err(anyhow::anyhow!("UKI build worker stopped"))
+                })
+            })
+            .collect::<Result<Vec<_>>>()
+    })?;
 
     fs::copy(&config.systemd_boot, iso_root.join(ISO_EFI_DIR).join(EFI_BOOTLOADER))?;
 
