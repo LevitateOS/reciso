@@ -244,21 +244,33 @@ or pass the stub's path with --uki-stub",
     Ok(())
 }
 
+/// Stage `src` at `dst`, hardlinking when on the same filesystem and falling
+/// back to a copy on cross-device (`EXDEV`) or unsupported link errors.
+fn stage_file(src: &Path, dst: &Path) -> Result<()> {
+    match fs::hard_link(src, dst) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            fs::copy(src, dst)?;
+            Ok(())
+        }
+    }
+}
+
 /// Copy kernel, initramfs and the payload images into the ISO tree.
 fn copy_core_files(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str)) -> Result<()> {
     progress("Copying boot files...");
 
-    fs::copy(&config.kernel, iso_root.join(KERNEL_ISO_PATH)).context("Failed to copy kernel")?;
+    stage_file(&config.kernel, &iso_root.join(KERNEL_ISO_PATH)).context("Failed to copy kernel")?;
 
-    fs::copy(&config.initrd, iso_root.join(INITRAMFS_LIVE_ISO_PATH))
+    stage_file(&config.initrd, &iso_root.join(INITRAMFS_LIVE_ISO_PATH))
         .context("Failed to copy initramfs")?;
 
     progress("Copying rootfs...");
-    fs::copy(&config.rootfs, iso_root.join(ROOTFS_ISO_PATH)).context("Failed to copy rootfs")?;
+    stage_file(&config.rootfs, &iso_root.join(ROOTFS_ISO_PATH)).context("Failed to copy rootfs")?;
 
     if let Some(ref overlay_image) = config.overlay_image {
         progress("Copying live overlay image...");
-        fs::copy(overlay_image, iso_root.join(LIVE_OVERLAYFS_ISO_PATH))
+        stage_file(overlay_image, &iso_root.join(LIVE_OVERLAYFS_ISO_PATH))
             .context("Failed to copy live overlay image")?;
     }
 
