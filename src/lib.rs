@@ -346,7 +346,7 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
     fs::write(
         loader_dir.join(LOADER_CONF_FILENAME),
         format!(
-            "default {}.conf\ntimeout 5\nconsole-mode max\n",
+            "default {}.conf\ntimeout 1\nconsole-mode max\n",
             entry_stem(&first.filename)
         ),
     )?;
