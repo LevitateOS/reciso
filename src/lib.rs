@@ -72,7 +72,7 @@ pub struct IsoConfig {
     pub systemd_boot: PathBuf,
     /// The systemd EFI stub every UKI is built on (`linuxx64.efi.stub`).
     pub uki_stub: PathBuf,
-    /// Sign every UKI while building it (`None` builds them unsigned, as before).
+    /// Sign every UKI while building it (`None` builds them unsigned).
     pub secure_boot: Option<SecureBootSign>,
 }
 

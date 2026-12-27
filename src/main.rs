@@ -28,10 +28,11 @@ EXAMPLES:
            --build-uki 'Normal::myos.efi' --overlay-image live-overlay.erofs -o output.iso
 
 REQUIREMENTS:
-    - systemd-boot (dnf install systemd-boot)
+    - systemd-boot (dnf install systemd-boot-unsigned)
     - xorriso (dnf install xorriso)
     - mtools (dnf install mtools)
     - ukify (dnf install systemd-ukify)
+    - mkfs.fat (dnf install dosfstools)
 "
 )]
 struct Args {

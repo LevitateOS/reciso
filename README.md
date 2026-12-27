@@ -1,8 +1,8 @@
 # reciso
 
-Create bootable UEFI ISOs from kernel + initramfs + rootfs.
+Make a bootable UEFI ISO from a kernel, an initramfs and a root filesystem image.
 
-Builds ISOs with systemd-boot and UKI support. Outputs a single bootable ISO that works on UEFI systems.
+LevitateOS, EmberOS and AcornOS build their live ISOs with it. The ISO starts with systemd-boot, and each boot entry starts a Unified Kernel Image (UKI). The root filesystem goes in as a file under `live/`, and the kernel command line gets `root=LABEL=<your label>`. Your initramfs has to find the medium by that label and mount the image from `live/`; [recinit](https://github.com/LevitateOS/recinit) builds one that does.
 
 ## Status
 
@@ -47,11 +47,15 @@ Other:
 --extra-file <SRC:DEST>  Add extra file to ISO
 --no-checksum            Skip the SHA-512 checksum (made by default)
 --live-payload-layout    Where live payloads go; only `iso-files` (files under `live/`)
+--secureboot-private-key <KEY>   Sign the UKIs with this key (needs the certificate too)
+--secureboot-certificate <CERT>  The certificate that belongs to the key
 --systemd-boot <PATH>    systemd-boot UEFI binary (default: the build host's)
 --uki-stub <PATH>        EFI stub the UKIs are built on (default: the build host's
                          linuxx64.efi.stub); pass the one from the rootfs systemd-boot comes from
 -q, --quiet              Only print errors
 ```
+
+With a key and certificate, reciso signs the UKIs. It copies systemd-boot as it is, so pass an already signed one with `--systemd-boot` if your firmware checks signatures.
 
 ## Library Usage
 
@@ -69,7 +73,7 @@ create_iso(&config, &|line| eprintln!("{line}"))?;
 1. Creates EFI boot image with systemd-boot
 2. Builds the UKIs (with recuki), each on the stub given as `--uki-stub`; it refuses when that file is missing
 3. Assembles ISO with xorriso
-4. Writes a SHA-512 checksum (`<iso>.sha512`) beside the ISO unless `--no-checksum`
+4. Writes a SHA-512 checksum beside the ISO (`output.sha512` for `output.iso`) unless `--no-checksum`
 
 ## What It Does NOT Do
 
@@ -80,17 +84,23 @@ create_iso(&config, &|line| eprintln!("{line}"))?;
 
 ## Requirements
 
-- systemd-boot and its EFI stub, unless both are passed from a rootfs: `sudo dnf install systemd-boot`
-- xorriso: `sudo dnf install xorriso`
-- mtools: `sudo dnf install mtools`
-- ukify (for building UKIs): `sudo dnf install systemd-ukify`
+- Linux on x86_64
+- On Fedora: `sudo dnf install systemd-boot-unsigned systemd-ukify xorriso mtools dosfstools`
+- `systemd-boot-unsigned` is not needed when you pass both `--systemd-boot` and `--uki-stub`
+- To sign the UKIs: `sbsign` (on Fedora: `sudo dnf install sbsigntools`)
 
 ## Building
 
-```bash
-cargo build --release
+reciso is built inside the LevitateOS repository, with the crates it shares (Linux x86_64, Rust 1.93 or newer):
+
+```sh
+git clone --recurse-submodules https://github.com/LevitateOS/LevitateOS.git
+cd LevitateOS
+cargo build --release -p reciso
 ```
+
+The program is `target/release/reciso`.
 
 ## License
 
-MIT OR Apache-2.0
+MIT OR Apache-2.0, at your choice: [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE).
