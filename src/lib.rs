@@ -6,9 +6,14 @@
 //! # Example
 //!
 //! ```ignore
-//! use reciso::{IsoConfig, create_iso};
+//! use reciso::{create_iso, IsoConfig, UkiSpec};
 //!
-//! let config = IsoConfig::new("vmlinuz", "initramfs.img", "rootfs.erofs", "MYISO", "output.iso");
+//! let mut config = IsoConfig::new("vmlinuz", "initramfs.img", "rootfs.erofs", "MYISO", "output.iso");
+//! config.ukis.push(UkiSpec {
+//!     name: "MyOS".into(),
+//!     extra_cmdline: "console=tty0".into(),
+//!     filename: "myos.efi".into(),
+//! });
 //! create_iso(&config, &|msg| eprintln!("{msg}"))?;
 //! ```
 
@@ -30,8 +35,9 @@ pub const ISO_EFI_DIR: &str = "EFI/BOOT";
 pub const EFI_BOOTLOADER: &str = "BOOTX64.EFI";
 /// The FAT EFI boot image at the ISO root.
 pub const EFIBOOT_FILENAME: &str = "efiboot.img";
-/// Where the UKIs go, on the ISO and in its EFI boot image.
-pub const UKI_EFI_DIR: &str = "EFI/Linux";
+/// Where the UKIs go, on the ISO and in its EFI boot image. Not `EFI/Linux`:
+/// systemd-boot lists what it finds there by itself, beside our own entries.
+pub const UKI_EFI_DIR: &str = "EFI/live";
 /// systemd-boot's directory (`loader.conf` and `entries/`).
 pub const LOADER_ENTRIES_DIR: &str = "loader";
 pub const LOADER_CONF_FILENAME: &str = "loader.conf";
@@ -57,7 +63,7 @@ pub struct IsoConfig {
     /// ISO volume label; also the `root=LABEL=` on the UKI command line.
     pub label: String,
     pub output: PathBuf,
-    /// UKI sources (prebuilt files or build specs).
+    /// The UKIs to build, one per boot entry.
     pub ukis: Vec<UkiSpec>,
     /// Optional live overlay payload image (EROFS).
     pub overlay_image: Option<PathBuf>,
@@ -72,17 +78,8 @@ pub struct IsoConfig {
     pub systemd_boot: PathBuf,
     /// The systemd EFI stub every UKI is built on (`linuxx64.efi.stub`).
     pub uki_stub: PathBuf,
-    /// Sign every UKI while building it (`None` builds them unsigned).
+    /// Sign systemd-boot and every UKI (`None` leaves both as they are).
     pub secure_boot: Option<SecureBootSign>,
-}
-
-/// Where the live payloads go on the medium. The live init finds them as files
-/// under `live/` on the medium it found by label; there is no other layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
-pub enum LivePayloadLayout {
-    /// Payloads are files under `live/` in the ISO filesystem.
-    #[default]
-    IsoFiles,
 }
 
 /// A UKI to build for the ISO's boot menu.
@@ -101,6 +98,8 @@ struct UkiMenuEntry {
     title: String,
     filename: String,
     path: PathBuf,
+    /// The whole command line built into the UKI.
+    cmdline: String,
 }
 
 impl IsoConfig {
@@ -170,6 +169,13 @@ pub fn create_iso(config: &IsoConfig, progress: &dyn Fn(&str)) -> Result<PathBuf
         if let Some(parent) = dst_path.parent() {
             fs::create_dir_all(parent)?;
         }
+        // A staged file is a hard link to its input: replace it, never write into it.
+        match fs::remove_file(&dst_path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error).with_context(|| format!("replacing {dst} in the ISO"));
+            }
+            _ => {}
+        }
         fs::copy(src, &dst_path)
             .with_context(|| format!("Failed to copy {} to {}", src.display(), dst))?;
     }
@@ -177,17 +183,16 @@ pub fn create_iso(config: &IsoConfig, progress: &dyn Fn(&str)) -> Result<PathBuf
     progress("Creating ISO with xorriso...");
     let built = work.path().join("output.iso");
     run_xorriso(&iso_root, &built, &config.label, EFIBOOT_FILENAME)?;
+    // No older checksum is left beside the new ISO, also when this stops early.
+    iso::remove_checksum(&config.output)?;
     fs::rename(&built, &config.output)
         .with_context(|| format!("moving the ISO to {}", config.output.display()))?;
 
-    // Checksum the final file, under its final name; without one, no older
-    // checksum is left beside the new ISO.
+    // Checksum the final file, under its final name.
     if config.generate_checksum {
         progress("Generating checksum...");
         let checksum = iso::write_checksum(&config.output)?;
         progress(&format!("  Wrote: {}", checksum.display()));
-    } else {
-        iso::remove_checksum(&config.output)?;
     }
 
     progress(&format!("\nISO created: {}", config.output.display()));
@@ -247,7 +252,9 @@ or pass the stub's path with --uki-stub",
 /// Stage `src` at `dst`, hardlinking when on the same filesystem and falling
 /// back to a copy on cross-device (`EXDEV`) or unsupported link errors.
 fn stage_file(src: &Path, dst: &Path) -> Result<()> {
-    match fs::hard_link(src, dst) {
+    // `hard_link` links a symlink itself, so link what it points to.
+    let src = fs::canonicalize(src)?;
+    match fs::hard_link(&src, dst) {
         Ok(()) => Ok(()),
         Err(_) => {
             fs::copy(src, dst)?;
@@ -324,6 +331,7 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
                     title: name,
                     filename,
                     path: output,
+                    cmdline: uki_config.cmdline,
                 })
             }));
         }
@@ -337,7 +345,13 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
             .collect::<Result<Vec<_>>>()
     })?;
 
-    fs::copy(&config.systemd_boot, iso_root.join(ISO_EFI_DIR).join(EFI_BOOTLOADER))?;
+    let bootloader = iso_root.join(ISO_EFI_DIR).join(EFI_BOOTLOADER);
+    match &config.secure_boot {
+        Some(sign) => recuki::sign_efi(&config.systemd_boot, &bootloader, sign)?,
+        None => {
+            fs::copy(&config.systemd_boot, &bootloader)?;
+        }
+    }
 
     let loader_dir = iso_root.join(LOADER_ENTRIES_DIR);
     fs::create_dir_all(&loader_dir)?;
@@ -419,19 +433,20 @@ fn write_loader_entries(loader_dir: &Path, entries: &[UkiMenuEntry]) -> Result<(
     for entry in entries {
         let entry_path = entries_dir.join(format!("{}.conf", entry_stem(&entry.filename)));
         let content = format!(
-            "title {}\nlinux /{UKI_EFI_DIR}/{}\n",
-            entry.title, entry.filename
+            "title {}\nlinux /{UKI_EFI_DIR}/{}\noptions {}\n",
+            entry.title, entry.filename, entry.cmdline
         );
         fs::write(&entry_path, content)
             .with_context(|| format!("writing loader entry '{}'", entry_path.display()))?;
     }
     // The default entry gets a safe-graphics companion for a display that
-    // stays black otherwise: the same UKI with `nomodeset`.
+    // stays black otherwise: the same UKI and command line, plus `nomodeset`.
+    // `options` replaces the UKI's own command line, so it has to be whole.
     if let Some(first) = entries.first() {
         let safe_path = entries_dir.join(format!("{}-safe.conf", entry_stem(&first.filename)));
         let content = format!(
-            "title {} (Safe graphics)\nlinux /{UKI_EFI_DIR}/{}\noptions nomodeset\n",
-            first.title, first.filename
+            "title {} (Safe graphics)\nlinux /{UKI_EFI_DIR}/{}\noptions {} nomodeset\n",
+            first.title, first.filename, first.cmdline
         );
         fs::write(&safe_path, content)
             .with_context(|| format!("writing loader entry '{}'", safe_path.display()))?;

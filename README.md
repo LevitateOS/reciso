@@ -14,7 +14,7 @@ LevitateOS, EmberOS and AcornOS build their live ISOs with it. The ISO starts wi
 # Boot entries, one UKI each (format: name:extra_cmdline:filename)
 reciso -k vmlinuz -i initramfs.img -r rootfs.erofs -l MYISO \
        --build-uki 'Normal::myos.efi' \
-       --build-uki 'Emergency:emergency:myos-emergency.efi' \
+       --build-uki 'Emergency:recinit.shell:myos-emergency.efi' \
        --os-name MyOS --os-id myos --os-version 1.0 \
        -o output.iso
 
@@ -46,8 +46,7 @@ Other:
 --overlay-image <FILE>   Live overlay payload image (EROFS)
 --extra-file <SRC:DEST>  Add extra file to ISO
 --no-checksum            Skip the SHA-512 checksum (made by default)
---live-payload-layout    Where live payloads go; only `iso-files` (files under `live/`)
---secureboot-private-key <KEY>   Sign the UKIs with this key (needs the certificate too)
+--secureboot-private-key <KEY>   Sign systemd-boot and the UKIs with this key (needs the certificate too)
 --secureboot-certificate <CERT>  The certificate that belongs to the key
 --systemd-boot <PATH>    systemd-boot UEFI binary (default: the build host's)
 --uki-stub <PATH>        EFI stub the UKIs are built on (default: the build host's
@@ -55,7 +54,7 @@ Other:
 -q, --quiet              Only print errors
 ```
 
-With a key and certificate, reciso signs the UKIs. It copies systemd-boot as it is, so pass an already signed one with `--systemd-boot` if your firmware checks signatures.
+With a key and certificate, reciso signs systemd-boot and the UKIs. A computer with Secure Boot on starts such an ISO once it trusts the certificate. There the UKIs take only the command line built into them, so the Safe graphics entry and edits made in the boot menu change nothing.
 
 ## Library Usage
 
@@ -71,7 +70,7 @@ create_iso(&config, &|line| eprintln!("{line}"))?;
 ## What It Does
 
 1. Creates EFI boot image with systemd-boot
-2. Builds the UKIs (with recuki), each on the stub given as `--uki-stub`; it refuses when that file is missing
+2. Builds the UKIs (with recuki) into `EFI/live/`, each on the stub given as `--uki-stub`; it refuses when that file is missing
 3. Assembles ISO with xorriso
 4. Writes a SHA-512 checksum beside the ISO (`output.sha512` for `output.iso`) unless `--no-checksum`
 
@@ -87,7 +86,7 @@ create_iso(&config, &|line| eprintln!("{line}"))?;
 - Linux on x86_64
 - On Fedora: `sudo dnf install systemd-boot-unsigned systemd-ukify xorriso mtools dosfstools`
 - `systemd-boot-unsigned` is not needed when you pass both `--systemd-boot` and `--uki-stub`
-- To sign the UKIs: `sbsign` (on Fedora: `sudo dnf install sbsigntools`)
+- To sign: `/usr/lib/systemd/systemd-sbsign` (systemd 257 or newer), else `sbsign` (on Fedora: `sudo dnf install sbsigntools`)
 
 ## Building
 

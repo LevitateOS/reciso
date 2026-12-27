@@ -6,7 +6,7 @@ use anyhow::{bail, Result};
 use clap::Parser;
 use std::path::PathBuf;
 
-use reciso::{create_iso, IsoConfig, LivePayloadLayout, UkiSpec};
+use reciso::{create_iso, IsoConfig, UkiSpec};
 use recuki::{OsReleaseArgs, SecureBootArgs};
 
 #[derive(Parser, Debug)]
@@ -19,7 +19,7 @@ EXAMPLES:
     # Boot entries, one UKI each (format: name:extra_cmdline:filename)
     reciso -k vmlinuz -i initramfs.img -r rootfs.erofs -l MYISO \
            --build-uki 'Normal::myos.efi' \
-           --build-uki 'Emergency:emergency:myos-emergency.efi' \
+           --build-uki 'Emergency:recinit.shell:myos-emergency.efi' \
            --os-name MyOS --os-id myos --os-version 1.0 \
            -o output.iso
 
@@ -58,7 +58,7 @@ struct Args {
 
     /// A boot entry's UKI, built inline (at least one). Format:
     /// "name:extra_cmdline:filename"
-    /// Example: "Emergency:emergency:myos-emergency.efi"
+    /// Example: "Emergency:recinit.shell:myos-emergency.efi"
     #[arg(long = "build-uki", required = true)]
     build_ukis: Vec<String>,
 
@@ -80,10 +80,6 @@ struct Args {
     /// Skip checksum generation
     #[arg(long = "no-checksum")]
     no_checksum: bool,
-
-    /// Layout for live payloads (only `iso-files`, the default)
-    #[arg(long = "live-payload-layout", default_value = "iso-files", value_enum, value_name = "LAYOUT")]
-    live_payload_layout: LivePayloadLayout,
 
     /// systemd-boot UEFI binary (default: the build host's)
     #[arg(long = "systemd-boot", default_value = reciso::DEFAULT_SYSTEMD_BOOT_EFI)]
@@ -120,7 +116,7 @@ fn main() -> Result<()> {
             bail!(
                 "Invalid --build-uki format: '{}'\n\
                  Expected: 'name:extra_cmdline:filename'\n\
-                 Example: 'Emergency:emergency:myos-emergency.efi'",
+                 Example: 'Emergency:recinit.shell:myos-emergency.efi'",
                 spec
             );
         };
@@ -157,7 +153,6 @@ fn main() -> Result<()> {
         config.generate_checksum = false;
     }
 
-    let LivePayloadLayout::IsoFiles = args.live_payload_layout;
     config.systemd_boot = args.systemd_boot.clone();
     config.uki_stub = args.uki_stub.clone();
 
