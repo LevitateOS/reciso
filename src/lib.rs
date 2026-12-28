@@ -162,7 +162,7 @@ pub fn create_iso(config: &IsoConfig, progress: &dyn Fn(&str)) -> Result<PathBuf
 
     copy_core_files(config, &iso_root, progress)?;
 
-    setup_uefi_boot(config, &iso_root, progress)?;
+    setup_uefi_boot(config, &iso_root, work.path(), progress)?;
 
     for (src, dst) in &config.extra_files {
         let dst_path = iso_root.join(dst);
@@ -204,8 +204,22 @@ pub fn create_iso(config: &IsoConfig, progress: &dyn Fn(&str)) -> Result<PathBuf
     Ok(config.output.clone())
 }
 
+fn has_line_break_or_nul(s: &str) -> bool {
+    s.bytes().any(|b| b == b'\n' || b == b'\r' || b == 0)
+}
+
+fn is_valid_uki_filename(filename: &str) -> bool {
+    if filename.is_empty() || filename == "." || filename.contains("..") || filename.contains('/') {
+        return false;
+    }
+    !filename.bytes().any(|b| b < 0x20 || b == 0x7f)
+}
+
 /// Every input file, checked once before any work.
 fn validate_inputs(config: &IsoConfig) -> Result<()> {
+    if has_line_break_or_nul(&config.label) {
+        bail!("ISO label must not contain newline, carriage return, or NUL characters");
+    }
     let files = [
         ("kernel", &config.kernel),
         ("initrd", &config.initrd),
@@ -230,6 +244,29 @@ fn validate_inputs(config: &IsoConfig) -> Result<()> {
     if config.ukis.is_empty() {
         bail!("the ISO needs at least one UKI to boot");
     }
+    for uki in &config.ukis {
+        if !is_valid_uki_filename(&uki.filename) {
+            bail!(
+                "invalid UKI filename '{}': must be a plain filename without '/', '..', or control characters",
+                uki.filename
+            );
+        }
+        if has_line_break_or_nul(&uki.name) {
+            bail!(
+                "UKI name '{}' must not contain newline, carriage return, or NUL characters",
+                uki.name
+            );
+        }
+        if has_line_break_or_nul(&uki.extra_cmdline) {
+            bail!(
+                "UKI extra cmdline for '{}' must not contain newline, carriage return, or NUL characters",
+                uki.filename
+            );
+        }
+    }
+    if let Some(ref os) = config.os_release {
+        let _ = os.to_content()?;
+    }
 
     if !config.systemd_boot.is_file() {
         bail!(
@@ -244,6 +281,16 @@ fn validate_inputs(config: &IsoConfig) -> Result<()> {
 or pass the stub's path with --uki-stub",
             config.uki_stub.display()
         );
+    }
+    if let Some(ref sign) = config.secure_boot {
+        for path in [&sign.private_key, &sign.certificate] {
+            if !path.is_file() {
+                bail!(
+                    "the Secure Boot signing file {} does not exist",
+                    path.display()
+                );
+            }
+        }
     }
 
     Ok(())
@@ -285,7 +332,12 @@ fn copy_core_files(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
 }
 
 /// Set up UEFI boot with systemd-boot and UKIs.
-fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str)) -> Result<()> {
+fn setup_uefi_boot(
+    config: &IsoConfig,
+    iso_root: &Path,
+    work_dir: &Path,
+    progress: &dyn Fn(&str),
+) -> Result<()> {
     progress("Setting up UEFI boot...");
 
     let uki_dir = iso_root.join(UKI_EFI_DIR);
@@ -326,7 +378,7 @@ fn setup_uefi_boot(config: &IsoConfig, iso_root: &Path, progress: &dyn Fn(&str))
                     recuki::UkiConfig::new(&config.kernel, &config.initrd, &cmdline, &output, &config.uki_stub);
                 uki_config.os_release = config.os_release.clone();
                 uki_config.secure_boot = config.secure_boot.clone();
-                recuki::build_uki(&uki_config)?;
+                recuki::build_uki_in(&uki_config, Some(work_dir))?;
                 Ok(UkiMenuEntry {
                     title: name,
                     filename,
