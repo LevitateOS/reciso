@@ -15,7 +15,7 @@ LevitateOS, EmberOS and AcornOS build their live ISOs with it. The ISO starts wi
 reciso -k vmlinuz -i initramfs.img -r rootfs.erofs -l MYISO \
        --build-uki 'Normal::myos.efi' \
        --build-uki 'Emergency:recinit.shell:myos-emergency.efi' \
-       --os-name MyOS --os-id myos --os-version 1.0 \
+       --os-name MyOS --os-id myos --os-version 1.4.0 \
        -o output.iso
 
 # With live overlay image (EROFS)
