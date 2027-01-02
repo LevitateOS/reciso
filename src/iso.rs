@@ -148,6 +148,15 @@ pub fn write_checksum(iso_path: &Path) -> Result<PathBuf> {
         return Err(err)
             .with_context(|| format!("moving the checksum to {}", checksum_path.display()));
     }
+    let parent = checksum_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if let Err(err) = fs::File::open(parent).and_then(|d| d.sync_all()) {
+        if err.raw_os_error() != Some(libc::EINVAL) {
+            return Err(err).with_context(|| format!("syncing directory {}", parent.display()));
+        }
+    }
     Ok(checksum_path)
 }
 

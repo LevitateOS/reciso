@@ -187,6 +187,11 @@ pub fn create_iso(config: &IsoConfig, progress: &dyn Fn(&str)) -> Result<PathBuf
     iso::remove_checksum(&config.output)?;
     fs::rename(&built, &config.output)
         .with_context(|| format!("moving the ISO to {}", config.output.display()))?;
+    if let Err(err) = fs::File::open(&output_dir).and_then(|d| d.sync_all()) {
+        if err.raw_os_error() != Some(libc::EINVAL) {
+            return Err(err).with_context(|| format!("syncing directory {}", output_dir.display()));
+        }
+    }
 
     // Checksum the final file, under its final name.
     if config.generate_checksum {
@@ -208,8 +213,36 @@ fn has_line_break_or_nul(s: &str) -> bool {
     s.bytes().any(|b| b == b'\n' || b == b'\r' || b == 0)
 }
 
+fn is_core_iso_path(dst: &str) -> bool {
+    let norm = dst.trim_start_matches('/').to_ascii_lowercase();
+    let cores = [
+        KERNEL_ISO_PATH,
+        INITRAMFS_LIVE_ISO_PATH,
+        ROOTFS_ISO_PATH,
+        LIVE_OVERLAYFS_ISO_PATH,
+        EFIBOOT_FILENAME,
+    ];
+    for c in cores {
+        if norm == c.to_ascii_lowercase() {
+            return true;
+        }
+    }
+    norm == format!("{ISO_EFI_DIR}/{EFI_BOOTLOADER}").to_ascii_lowercase()
+        || norm == format!("{LOADER_ENTRIES_DIR}/{LOADER_CONF_FILENAME}").to_ascii_lowercase()
+        || norm.starts_with(&format!("{LOADER_ENTRIES_DIR}/{ENTRIES_SUBDIR}/").to_ascii_lowercase())
+        || norm.starts_with(&format!("{UKI_EFI_DIR}/").to_ascii_lowercase())
+}
+
 fn is_valid_uki_filename(filename: &str) -> bool {
-    if filename.is_empty() || filename == "." || filename.contains("..") || filename.contains('/') {
+    if filename.is_empty()
+        || filename == "."
+        || filename.starts_with('-')
+        || filename.contains("..")
+        || filename.contains('/')
+    {
+        return false;
+    }
+    if !filename.to_ascii_lowercase().ends_with(".efi") || filename.len() <= 4 {
         return false;
     }
     !filename.bytes().any(|b| b < 0x20 || b == 0x7f)
@@ -217,8 +250,12 @@ fn is_valid_uki_filename(filename: &str) -> bool {
 
 /// Every input file, checked once before any work.
 fn validate_inputs(config: &IsoConfig) -> Result<()> {
-    if has_line_break_or_nul(&config.label) {
-        bail!("ISO label must not contain newline, carriage return, or NUL characters");
+    if config.label.is_empty()
+        || config.label.len() > 32
+        || config.label.contains('/')
+        || config.label.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        bail!("ISO label must be 1..=32 bytes without '/' or control characters");
     }
     let files = [
         ("kernel", &config.kernel),
@@ -239,6 +276,9 @@ fn validate_inputs(config: &IsoConfig) -> Result<()> {
             .all(|part| matches!(part, std::path::Component::Normal(_)));
         if dst.is_empty() || !relative {
             bail!("extra file destination '{dst}' must be a path inside the ISO, without '..' or a leading '/'");
+        }
+        if is_core_iso_path(dst) {
+            bail!("extra file destination '{dst}' collides with a core ISO path");
         }
     }
     if config.ukis.is_empty() {
@@ -262,6 +302,15 @@ fn validate_inputs(config: &IsoConfig) -> Result<()> {
                 "UKI extra cmdline for '{}' must not contain newline, carriage return, or NUL characters",
                 uki.filename
             );
+        }
+    }
+    // Check duplicate UKI filenames (case-insensitive for FAT).
+    {
+        let mut seen = std::collections::HashSet::new();
+        for uki in &config.ukis {
+            if !seen.insert(uki.filename.to_ascii_lowercase()) {
+                bail!("duplicate UKI filename {} in the ISO configuration", uki.filename);
+            }
         }
     }
     if let Some(ref os) = config.os_release {
@@ -449,6 +498,9 @@ fn build_efi_boot_image(
         .sum::<std::io::Result<u64>>()?;
     // FAT overhead and slack: 20% plus 8 MiB, at least 16 MiB.
     let size_mib = (payload * 12 / 10 / (1024 * 1024) + 8).max(16);
+    if !(4..=2047).contains(&size_mib) {
+        bail!("EFI boot image size {size_mib} MiB is outside FAT16 bounds (4..=2047 MiB)");
+    }
 
     let image = iso_root.join(EFIBOOT_FILENAME);
     create_fat16_image(&image, size_mib)?;
@@ -473,9 +525,13 @@ fn build_efi_boot_image(
     Ok(())
 }
 
-/// The loader entry name for a UKI file (`name.efi` → `name`).
+/// The loader entry name for a UKI file (`name.efi` / `name.EFI` → `name`).
 fn entry_stem(filename: &str) -> &str {
-    filename.strip_suffix(".efi").unwrap_or(filename)
+    if filename.len() > 4 && filename[filename.len() - 4..].eq_ignore_ascii_case(".efi") {
+        &filename[..filename.len() - 4]
+    } else {
+        filename
+    }
 }
 
 fn write_loader_entries(loader_dir: &Path, entries: &[UkiMenuEntry]) -> Result<()> {
